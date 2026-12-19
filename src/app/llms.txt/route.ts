@@ -21,6 +21,7 @@ ${plans}
 
 - [Home](${origin}/): what the audit covers, how it works and how to request one
 - [Pricing](${origin}/pricing): the audit, the Optimization Launch and monthly plans
+- [Sample report](${origin}/sample-report): how a report is organized, using a fictional business
 - [Service terms](${origin}/audit-terms): scope, delivery and payment terms for the audit
 - [Cancellation and refunds](${origin}/refunds)
 - [Privacy notice](${origin}/privacy)

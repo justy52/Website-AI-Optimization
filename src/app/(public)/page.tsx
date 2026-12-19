@@ -37,7 +37,7 @@ export default function LandingPage() {
           <p className="vl-lead">A clear audit of your website and search fundamentals, with practical recommendations for conversion and AI readiness.</p>
           <div className="vl-actions">
             <a className="vl-button" href="#request">Request an audit</a>
-            <a className="vl-button vl-button-quiet" href="#report">See what you get</a>
+            <Link className="vl-button vl-button-quiet" href="/sample-report">See a sample report</Link>
           </div>
           <p className="vl-price"><strong>US${audit.price}</strong> one time for the {audit.name}</p>
           <p className="vl-fine">For U.S. customers. Any applicable tax is stated in your offer. Scope and delivery date are agreed before a private Stripe invoice. Implementation is quoted separately.</p>

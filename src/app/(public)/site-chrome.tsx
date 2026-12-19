@@ -3,7 +3,7 @@ import Link from "next/link";
 
 import { business } from "@/domain/intake/business";
 
-type Section = "home" | "pricing";
+type Section = "home" | "pricing" | "sample";
 
 /** Header shared by the public marketing pages. */
 export function SiteHeader({ current }: { current: Section }) {
@@ -33,6 +33,7 @@ export function SiteFooter() {
     </div>
     <nav aria-label="Footer">
       <Link href="/pricing">Pricing</Link>
+      <Link href="/sample-report">Sample report</Link>
       <Link href="/privacy">Privacy notice</Link>
       <Link href="/audit-terms">Service terms</Link>
       <Link href="/refunds">Cancellation and refunds</Link>

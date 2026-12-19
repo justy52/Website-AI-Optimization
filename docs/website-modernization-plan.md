@@ -47,4 +47,6 @@ Current health: typecheck clean, lint clean, 691 unit tests pass (146 skipped ne
 
 Done on the first rebuild pass: items 1 (package and README renamed; internal `optiq` identifiers in env defaults, health output and QA fixtures left as they are), 2, 6 (pricing page), 7, 8 (readable scoped CSS; not yet Tailwind/shadcn), 11, 12, 13 (`/llms.txt`).
 
-Still open: 3 (proof and sample report need real material), 4 (intake must be enabled in production), 5, 9, 10, 14, 15, 16.
+A sample report page with a fictional business covers part of 3.
+
+Still open: 3 (real case studies and testimonials), 4 (intake must be enabled in production), 5, 9, 10, 14, 15, 16.
