@@ -42,3 +42,9 @@ Update with `npx skills update -p`. Impeccable's launcher downloads its engine b
 16. `engines.node` is 24.x; verify Vercel project uses Node 24.
 
 Current health: typecheck clean, lint clean, 691 unit tests pass (146 skipped need a database).
+
+## Progress
+
+Done on the first rebuild pass: items 1 (package and README renamed; internal `optiq` identifiers in env defaults, health output and QA fixtures left as they are), 2, 6 (pricing page), 7, 8 (readable scoped CSS; not yet Tailwind/shadcn), 11, 12, 13 (`/llms.txt`).
+
+Still open: 3 (proof and sample report need real material), 4 (intake must be enabled in production), 5, 9, 10, 14, 15, 16.
