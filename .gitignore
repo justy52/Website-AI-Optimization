@@ -40,7 +40,8 @@ pnpm-debug.log*
 .DS_Store
 Thumbs.db
 .idea/
-.claude/
+.claude/*
+!.claude/skills/
 *.swp
 .vscode/*
 !.vscode/extensions.json

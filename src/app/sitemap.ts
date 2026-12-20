@@ -10,6 +10,6 @@ export default function sitemap(): MetadataRoute.Sitemap {
   return publicIndexablePaths.map((path) => ({
     url: `${origin}${path === "/" ? "" : path}`,
     changeFrequency: path === "/" ? "weekly" : "yearly",
-    priority: path === "/" ? 1 : 0.3,
+    priority: path === "/" ? 1 : path === "/pricing" || path === "/sample-report" ? 0.8 : 0.3,
   }));
 }

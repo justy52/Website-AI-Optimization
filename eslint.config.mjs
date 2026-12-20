@@ -6,6 +6,7 @@ const eslintConfig = [
   ...nextTypescript,
   {
     ignores: [
+      ".claude/**",
       ".next/**",
       "coverage/**",
       "design/**",

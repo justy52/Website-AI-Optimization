@@ -1,4 +1,4 @@
-# OPTIQ
+# Virelantic
 
 Multi-tenant SaaS for running website + AI-search optimization as a service, using governed AI agents. Humans keep strategy, client relationships, and approval of consequential actions; agents do the repeatable analysis and drafting.
 

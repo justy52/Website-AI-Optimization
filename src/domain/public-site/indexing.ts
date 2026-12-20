@@ -4,7 +4,7 @@
  * previews and local runs always ask crawlers to stay out.
  */
 
-export const publicIndexablePaths = ["/", "/privacy", "/audit-terms", "/refunds"] as const;
+export const publicIndexablePaths = ["/", "/pricing", "/sample-report", "/privacy", "/audit-terms", "/refunds"] as const;
 
 // Signed-in operator areas and machine endpoints are never useful to a crawler.
 export const publicDisallowedPaths = ["/api/", "/dashboard", "/login", "/workspace-setup", "/qa/", "/service-payment/"] as const;
