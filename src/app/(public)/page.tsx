@@ -8,7 +8,9 @@ import { business } from "@/domain/intake/business";
 import { audit, launch, monthlyPlans, usd } from "@/domain/public-site/offers";
 import { businessStructuredData, faqStructuredData, jsonLd } from "@/domain/public-site/structured-data";
 
-export const dynamic = "force-dynamic";
+// Served from the cache and re-rendered at most every five minutes, so the
+// intake flag is still read at run time without rendering on every visit.
+export const revalidate = 300;
 export const metadata: Metadata = {
   title: "Virelantic | Know what to fix next",
   description: "A manually reviewed website and search fundamentals audit for U.S. businesses. US$495 one time, with scope and delivery date agreed before payment.",

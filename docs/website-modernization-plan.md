@@ -49,4 +49,6 @@ Done on the first rebuild pass: items 1 (package and README renamed; internal `o
 
 A sample report page with a fictional business covers part of 3.
 
-Still open: 3 (real case studies and testimonials), 4 (intake must be enabled in production), 5, 9, 10, 14, 15, 16.
+Second pass: 14 (homepage is cached and re-rendered at most every five minutes) and part of 15 (next 16.5, react 19.3, tailwind, postcss, better-auth, zod and tailwind-merge patch and minor releases).
+
+Still open: 3 (real case studies and testimonials), 4 (intake must be enabled in production), 5, 9, 10, 15 (stripe, ai SDK, Neon driver, lucide and the major upgrades: workflow 5, eslint 10, typescript 7, vitest 5), 16.
