@@ -2,6 +2,7 @@ import { notifyOwnerLater } from "@/server/email";
 import { paymentConfiguration, paymentConfigurationProblem } from "@/domain/payments/policy";
 import { parsePaymentEvent, StripeServicePayments } from "@/domain/payments/stripe";
 import { processServicePaymentEvent } from "@/server/service-payments";
+import { isServiceSubscriptionEvent, processServiceSubscriptionEvent } from "@/server/service-subscriptions";
 
 export const runtime = "nodejs";
 export async function POST(request: Request) {
@@ -30,7 +31,21 @@ export async function POST(request: Request) {
   catch { return Response.json({ error: "Invalid signature or event" }, { status: 400 }); }
   if (event.livemode !== (config.mode === "live") || (event.account && event.account !== config.accountId)) return Response.json({ error: "Wrong payment mode or account" }, { status: 400 });
   try {
-    await processServicePaymentEvent(event, { configuration: config, provider });
+    // Monthly plan messages are handled only while monthly billing is switched on;
+    // otherwise they fall through and are recorded as ignored.
+    if (config.subscriptionsEnabled && isServiceSubscriptionEvent(event)) {
+      const outcome = await processServiceSubscriptionEvent(event, { configuration: config, provider });
+      if (outcome === "PAYMENT_FAILED") notifyOwnerLater(
+        "A monthly plan payment failed",
+        "Stripe could not charge a customer's card for their monthly plan and will retry. Open Service orders in the app to see which plan is affected.",
+      );
+      return Response.json({ received: true });
+    }
+    const outcome = await processServicePaymentEvent(event, { configuration: config, provider });
+    if (outcome === "UNMATCHED_REVIEW" && (event.type === "charge.refunded" || event.type === "charge.dispute.created")) notifyOwnerLater(
+      "A refund or dispute needs review",
+      "Stripe reported a refund or dispute that does not match a one-time payment in the app. It may belong to a monthly plan. Review it in Stripe.",
+    );
     return Response.json({ received: true });
   } catch (error) {
     // No raw payment, email, credential, or provider error details in responses/logs.

@@ -3494,6 +3494,43 @@ export const servicePayments = pgTable("service_payments", {
   check("service_payments_bounds", sql`${t.amountCents} between 1 and 10000000 and ${t.installment} in ('INITIAL','BALANCE') and ${t.state} in ('PENDING','PAID','REVIEW')`),
 ]).enableRLS();
 
+// Monthly plans charged by an automatic card subscription. Like service orders,
+// these records never grant SaaS entitlements or start agents.
+export const serviceSubscriptions = pgTable("service_subscriptions", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  paymentMode: text("payment_mode").$type<PaymentMode>().notNull(),
+  merchantAccountId: text("merchant_account_id").notNull(), legalSeller: text("legal_seller"), activationApprovalReference: text("activation_approval_reference"),
+  workspaceId: uuid("workspace_id").notNull().references(() => workspaces.id, { onDelete: "restrict" }),
+  clientId: uuid("client_id").notNull(), websiteId: uuid("website_id").notNull(),
+  plan: text("plan").notNull(), monthlyCents: integer("monthly_cents").notNull(),
+  scopeReference: text("scope_reference").notNull(), scopeSha256: text("scope_sha256").notNull(),
+  termsVersion: text("terms_version").notNull(),
+  signedAt: timestamp("signed_at", { withTimezone: true }).notNull(),
+  customerEmail: text("customer_email").notNull(), baseUrl: text("base_url").notNull(),
+  state: text("state").notNull().default("PENDING"),
+  // A payment setup page lasts under a day; a later attempt replaces an expired one.
+  attempt: integer("attempt").notNull().default(1),
+  customerId: text("customer_id"), sessionId: text("session_id"), checkoutUrl: text("checkout_url"),
+  attemptedAt: timestamp("attempted_at", { withTimezone: true }),
+  expiresAt: timestamp("expires_at", { withTimezone: true }),
+  subscriptionId: text("subscription_id"),
+  currentPeriodEnd: timestamp("current_period_end", { withTimezone: true }),
+  cancelAtPeriodEnd: boolean("cancel_at_period_end").notNull().default(false),
+  lastPaidAt: timestamp("last_paid_at", { withTimezone: true }),
+  reviewReason: text("review_reason"),
+  createdBy: text("created_by").notNull().references(() => user.id),
+  createdAt: createdAt(), updatedAt: updatedAt(),
+}, t => [
+  uniqueIndex("service_subscriptions_workspace_id_unique").on(t.workspaceId, t.id),
+  uniqueIndex("service_subscriptions_scope_unique").on(t.workspaceId, t.paymentMode, t.scopeReference),
+  uniqueIndex("service_subscriptions_provider_unique").on(t.merchantAccountId, t.paymentMode, t.subscriptionId),
+  check("service_subscriptions_mode", sql`${t.paymentMode} in ('test','live')`),
+  check("service_subscriptions_live_identity", sql`${t.paymentMode}<>'live' or (${t.legalSeller} is not null and ${t.activationApprovalReference} is not null)`),
+  foreignKey({ columns: [t.workspaceId, t.clientId, t.websiteId], foreignColumns: [websites.workspaceId, websites.clientId, websites.id], name: "service_subscriptions_website_client_fk" }),
+  check("service_subscriptions_plan", sql`(${t.plan}='ESSENTIALS' and ${t.monthlyCents}=75000) or (${t.plan}='GROWTH' and ${t.monthlyCents}=125000) or (${t.plan}='PRO' and ${t.monthlyCents}=200000)`),
+  check("service_subscriptions_bounds", sql`${t.attempt} between 1 and 50 and ${t.state} in ('PENDING','ACTIVE','PAST_DUE','CANCELED','REVIEW')`),
+]).enableRLS();
+
 export const servicePaymentEvents = pgTable("service_payment_events", {
   workspaceId: uuid("workspace_id").notNull().references(() => workspaces.id, { onDelete: "restrict" }),
   paymentMode: text("payment_mode").$type<PaymentMode>().notNull().default("test"),

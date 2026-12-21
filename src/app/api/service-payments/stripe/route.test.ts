@@ -1,7 +1,12 @@
 import Stripe from "stripe";
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
-const { processEvent } = vi.hoisted(() => ({ processEvent: vi.fn() }));
+const { processEvent, processPlanEvent, notify } = vi.hoisted(() => ({ processEvent: vi.fn(), processPlanEvent: vi.fn(), notify: vi.fn() }));
 vi.mock("@/server/service-payments", () => ({ processServicePaymentEvent: processEvent }));
+vi.mock("@/server/service-subscriptions", async () => {
+  const event = (e: { type: string; sessionMode?: string }) => e.type.startsWith("customer.subscription.") || e.type.startsWith("invoice.") || (e.type.startsWith("checkout.session.") && e.sessionMode === "subscription");
+  return { processServiceSubscriptionEvent: processPlanEvent, isServiceSubscriptionEvent: event };
+});
+vi.mock("@/server/email", () => ({ notifyOwnerLater: notify }));
 import { POST } from "./route";
 import { livePaymentEnvironment } from "@/domain/payments/test-fixtures";
 const stripe = new Stripe("sk_test_fixture"), secret = "whsec_fixture";
@@ -14,6 +19,7 @@ describe("Service payment webhook HTTP boundary", () => {
   beforeEach(() => {
     for (const [key, value] of Object.entries({ APP_ENV: "local", VERCEL_ENV: "development", SERVICE_PAYMENTS_MODE: "test", STRIPE_SERVICE_SECRET_KEY: "sk_test_fixture", STRIPE_SERVICE_WEBHOOK_SECRET: secret, STRIPE_SERVICE_ACCOUNT_ID: "acct_fixture", SERVICE_PAYMENTS_WORKSPACE_ID: "10000000-0000-4000-8000-000000000001", SERVICE_PAYMENTS_BASE_URL: "http://localhost:3000" })) vi.stubEnv(key, value);
     processEvent.mockReset(); processEvent.mockResolvedValue("RECONCILED");
+    processPlanEvent.mockReset(); processPlanEvent.mockResolvedValue("RECONCILED"); notify.mockReset();
   });
   afterEach(() => vi.unstubAllEnvs());
   it("fails closed when disabled", async () => {
@@ -46,5 +52,30 @@ describe("Service payment webhook HTTP boundary", () => {
     expect(processEvent).not.toHaveBeenCalled();
     expect((await POST(signed(true))).status).toBe(200);
     expect(processEvent).toHaveBeenCalledWith(expect.objectContaining({ livemode: true }), expect.objectContaining({ configuration: expect.objectContaining({ mode: "live" }) }));
+  });
+  const planMessage = { type: "invoice.payment_failed", data: { object: { id: "in_fixture", parent: { subscription_details: { subscription: "sub_fixture", metadata: { service_subscription_id: "record" } } } } } };
+  it("keeps monthly plan messages out of monthly billing until it is switched on", async () => {
+    expect((await POST(request(planMessage))).status).toBe(200);
+    expect(processPlanEvent).not.toHaveBeenCalled(); expect(processEvent).toHaveBeenCalledTimes(1);
+  });
+  it("routes monthly plan messages to monthly billing and emails the owner about a failed charge", async () => {
+    vi.stubEnv("SERVICE_SUBSCRIPTIONS_ENABLED", "true");
+    expect((await POST(request({ data: { object: { id: "cs_test_plan", mode: "subscription", subscription: "sub_fixture", metadata: { service_subscription_id: "record" } } } }))).status).toBe(200);
+    expect(processPlanEvent).toHaveBeenCalledWith(expect.objectContaining({ subscriptionRecordId: "record", subscriptionId: "sub_fixture" }), expect.any(Object));
+    expect(processEvent).not.toHaveBeenCalled(); expect(notify).not.toHaveBeenCalled();
+    processPlanEvent.mockResolvedValue("PAYMENT_FAILED");
+    expect((await POST(request(planMessage))).status).toBe(200);
+    expect(notify).toHaveBeenCalledTimes(1); expect(notify.mock.calls[0][0]).toContain("monthly plan payment failed");
+    // One-time payments still take the original path.
+    expect((await POST(request())).status).toBe(200); expect(processEvent).toHaveBeenCalledTimes(1);
+    processPlanEvent.mockRejectedValue(new Error("synthetic private outage"));
+    const response = await POST(request(planMessage)); expect(response.status).toBe(503); expect(await response.text()).not.toContain("private");
+  });
+  it("emails the owner when a refund or dispute matches no one-time payment", async () => {
+    processEvent.mockResolvedValue("UNMATCHED_REVIEW");
+    expect((await POST(request({ type: "charge.refunded", data: { object: { id: "ch_fixture" } } }))).status).toBe(200);
+    expect(notify).toHaveBeenCalledTimes(1);
+    expect((await POST(request({ type: "checkout.session.expired" }))).status).toBe(200);
+    expect(notify).toHaveBeenCalledTimes(1);
   });
 });

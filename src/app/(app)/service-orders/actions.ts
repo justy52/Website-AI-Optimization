@@ -4,6 +4,7 @@ import { redirect, unstable_rethrow } from "next/navigation";
 import { ZodError } from "zod";
 import { getWorkspaceShellContext } from "@/server/auth";
 import { createServiceOrder, prepareServiceCheckout, reconcileServicePayment, recoverServiceCheckout, updateServiceOnboarding, verifyServicePaymentReadiness } from "@/server/service-payments";
+import { cancelServiceSubscription, createServiceSubscription, prepareSubscriptionCheckout, reconcileServiceSubscription } from "@/server/service-subscriptions";
 import { emptyOnboarding, ServicePaymentError } from "@/domain/payments/policy";
 import { orderAmounts } from "@/domain/payments/pricing";
 
@@ -37,6 +38,20 @@ export async function serviceOrderAction(f: FormData) {
         checkout = await prepareServiceCheckout(c, value(f, "orderId"), value(f, "installment") as "INITIAL" | "BALANCE"); break;
       case "reconcile": await reconcileServicePayment(c, value(f, "paymentId")); break;
       case "recover": await recoverServiceCheckout(c, value(f, "paymentId"), value(f, "sessionId")); break;
+      case "plan-create":
+        if (f.get("signatureVerified") !== "on") throw new ServicePaymentError("Verify the completed signed agreement before recording a monthly plan.");
+        if (!/^[a-f0-9]{64}$/.test(value(f, "scopeSha256"))) throw new ServicePaymentError("Choose the signed agreement file so its fingerprint can be recorded.");
+        await createServiceSubscription(c, {
+          clientId: value(f, "clientId"), websiteId: value(f, "websiteId"), plan: value(f, "plan"),
+          scopeReference: value(f, "scopeReference"), scopeSha256: value(f, "scopeSha256"), termsVersion: value(f, "termsVersion"),
+          signedAt: `${value(f, "signedAt")}T00:00:00.000Z`, customerEmail: value(f, "customerEmail"),
+        });
+        break;
+      case "plan-checkout": checkout = await prepareSubscriptionCheckout(c, value(f, "planId")); break;
+      case "plan-reconcile": await reconcileServiceSubscription(c, value(f, "planId")); break;
+      case "plan-cancel":
+        if (f.get("confirmCancel") !== "on") throw new ServicePaymentError("Tick the box to confirm before stopping a monthly plan.");
+        await cancelServiceSubscription(c, value(f, "planId")); break;
       default: throw new ServicePaymentError("Unknown action.");
     }
   } catch (error) {

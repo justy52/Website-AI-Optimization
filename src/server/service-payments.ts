@@ -8,14 +8,14 @@ import { emptyOnboarding, isStripeCheckoutUrl, onboardingInput, orderInput, paym
 import { StripeServicePayments, type PaymentEvent, type ServicePaymentProvider } from "@/domain/payments/stripe";
 import { enforceActionRateLimit } from "./operations";
 
-type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+export type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 type Configuration = ReturnType<typeof paymentConfiguration>;
 type Dependencies = { database?: typeof db; configuration?: Configuration; provider?: ServicePaymentProvider };
 function setup(deps: Dependencies) {
   const configuration = deps.configuration ?? paymentConfiguration();
   return { database: deps.database ?? db, config: configuration, provider: deps.provider ?? new StripeServicePayments(configuration) };
 }
-async function authorize(tx: Tx, c: WorkspaceContext, write: boolean) {
+export async function authorize(tx: Tx, c: WorkspaceContext, write: boolean) {
   if (c.actorType !== "USER" || !c.userId) throw new AuthorizationError();
   const [membership] = await tx.select().from(workspaceMemberships).where(and(eq(workspaceMemberships.workspaceId, c.workspaceId), eq(workspaceMemberships.userId, c.userId), eq(workspaceMemberships.status, "ACTIVE")));
   const [workspace] = await tx.select().from(workspaces).where(and(eq(workspaces.id, c.workspaceId), isNull(workspaces.archivedAt), isNull(workspaces.deletionPendingAt)));
@@ -25,7 +25,7 @@ async function authorize(tx: Tx, c: WorkspaceContext, write: boolean) {
 async function activity(tx: Tx, c: WorkspaceContext, action: string, id: string, summary: Record<string, unknown> = {}) {
   await tx.insert(activityEvents).values({ workspaceId: c.workspaceId, actorType: c.actorType, actorUserId: c.userId, action, resourceType: "service_order", resourceId: id, summary });
 }
-function assertMerchantWorkspace(c: WorkspaceContext, config: Configuration) {
+export function assertMerchantWorkspace(c: WorkspaceContext, config: Configuration) {
   if (c.workspaceId !== config.workspaceId) throw new AuthorizationError("Payments are configured for another workspace.");
 }
 function assertOrderBinding(order: typeof serviceOrders.$inferSelect, config: Configuration) {
