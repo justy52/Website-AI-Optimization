@@ -25,6 +25,8 @@ describe("Monthly plan rules", () => {
     expect(base.subscriptionsEnabled).toBe(true); expect(base.subscriptionTermsVersion).toBe(base.live!.termsVersion);
     expect(paymentConfiguration(livePaymentEnvironment({ SERVICE_SUBSCRIPTIONS_LIVE_TERMS_VERSION: "monthly-plan-terms-2026-12" })).subscriptionTermsVersion).toBe("monthly-plan-terms-2026-12");
     expect(() => paymentConfiguration(livePaymentEnvironment({ SERVICE_SUBSCRIPTIONS_LIVE_TERMS_VERSION: "x" }))).toThrow();
+    const blank = paymentConfiguration(livePaymentEnvironment({ SERVICE_SUBSCRIPTIONS_LIVE_TERMS_VERSION: " " }));
+    expect(blank.subscriptionTermsVersion).toBe(blank.live!.termsVersion);
   });
   it("accepts only known plans and a past signature date", () => {
     const input = { clientId: record.id, websiteId: record.id, plan: "PRO", scopeReference: "Signed plan", scopeSha256: "a".repeat(64), termsVersion: "terms-v1", signedAt: "2026-01-01T00:00:00.000Z", customerEmail: "fixture@example.com" };

@@ -69,11 +69,11 @@ async function applySubscription(tx: Tx, c: WorkspaceContext, record: Record, sn
 }
 
 /** Bind the subscription a completed payment page created, then copy its status. */
-async function bindFromSession(tx: Tx, c: WorkspaceContext, config: Configuration, provider: ServiceSubscriptionProvider, record: Record, session: SubscriptionSession) {
+async function bindFromSession(tx: Tx, c: WorkspaceContext, config: Configuration, provider: ServiceSubscriptionProvider, record: Record, session: SubscriptionSession, paid = false) {
   assertSession(record, config, session);
   if (session.status !== "complete" || !session.subscriptionId) return null;
   const bound = { ...record, customerId: session.customerId };
-  return applySubscription(tx, c, bound, await provider.retrieveSubscription(session.subscriptionId));
+  return applySubscription(tx, c, bound, await provider.retrieveSubscription(session.subscriptionId), paid);
 }
 
 const HOLD_MS = 23 * 60 * 60 * 1000;
@@ -194,7 +194,7 @@ export async function processServiceSubscriptionEvent(event: PaymentEvent, deps:
     else if (!record.subscriptionId) {
       // The first message can arrive before the payment page is saved. Stripe retries.
       if (!record.sessionId) throw new ServicePaymentError("Payment page is not saved yet; retry.");
-      const state = await bindFromSession(tx, c, config, provider, record, await provider.retrieveSubscriptionCheckout(record.sessionId));
+      const state = await bindFromSession(tx, c, config, provider, record, await provider.retrieveSubscriptionCheckout(record.sessionId), event.type === "invoice.paid");
       outcome = state ? "RECONCILED" : "IGNORED";
     } else {
       await applySubscription(tx, c, record, await provider.retrieveSubscription(record.subscriptionId), event.type === "invoice.paid");

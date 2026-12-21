@@ -147,6 +147,12 @@ describe.sequential("Monthly plans with isolated Postgres and non-bypass RLS", (
     expect((await stored(record.id)).currentPeriodEnd?.getTime()).toBe(periodEnd * 1000);
     await expect(prepareSubscriptionCheckout(c, record.id, dependencies())).rejects.toThrow("already has a subscription");
   });
+  it("records the first payment when its message arrives before the card page message", async () => {
+    const record = await plan(); await prepareSubscriptionCheckout(c, record.id, dependencies()); customerPays(record.id);
+    expect(await processServiceSubscriptionEvent(message(record.id, "invoice.paid"), dependencies())).toBe("RECONCILED");
+    expect(await stored(record.id)).toMatchObject({ state: "ACTIVE" });
+    expect((await stored(record.id)).lastPaidAt).toBeInstanceOf(Date);
+  });
   it("processes each message once and retries after an outage", async () => {
     const record = await plan(); await prepareSubscriptionCheckout(c, record.id, dependencies()); customerPays(record.id);
     const first = message(record.id, "checkout.session.completed", "evt_once", { sessionMode: "subscription" });
