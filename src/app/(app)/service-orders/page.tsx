@@ -7,6 +7,9 @@ import { installmentLabel, paymentEventLabel, paymentStateLabel, reviewReasonLab
 import { formatDate, PageHeader, Panel, StatusChip } from "../ui";
 import { serviceOrderAction } from "./actions";
 import { OrderForm } from "./order-form";
+import { PlanForm } from "./plan-form";
+import { listServiceSubscriptions } from "@/server/service-subscriptions";
+import { planLabel, planMonthlyCents, SUBSCRIPTION_PLANS, subscriptionStateLabel } from "@/domain/payments/subscriptions";
 
 const labels = {
   minimumIntakeVerified: "I have the business details, their main goals and who approves work",
@@ -28,7 +31,7 @@ export default async function ServiceOrdersPage({ searchParams }: { searchParams
   // which setting is at fault. Only the setting's name and rule are shown.
   const problem = canManageWorkspace(shell.workspaceContext) ? paymentConfigurationProblem() : null;
   if (!configuration) return <><PageHeader eyebrow="Client services" title="Service orders"/>{problem ? <p className="mx-notice-problem" role="alert">Payments cannot start: {problem}</p> : null}<Panel title="Payments are switched off"><p className="mx-muted">This workspace is not set up to take card payments through Stripe yet. Nothing here can charge a customer.</p><p className="mx-muted">Prices: the audit is $495, paid up front. A launch is a signed quote from $1,500, half before work starts and half on completion.</p></Panel></>;
-  const [panel, clients, websites] = await Promise.all([listServiceOrders(shell.workspaceContext, undefined, configuration.mode), listClients(shell.workspaceContext), listWebsites(shell.workspaceContext)]);
+  const [panel, clients, websites, plans] = await Promise.all([listServiceOrders(shell.workspaceContext, undefined, configuration.mode), listClients(shell.workspaceContext), listWebsites(shell.workspaceContext), configuration.subscriptionsEnabled ? listServiceSubscriptions(shell.workspaceContext, undefined, configuration.mode) : []]);
   const manage = canManageWorkspace(shell.workspaceContext);
   const live = configuration.mode === "live";
   const canCollect = configuration.collectionEnabled;
@@ -57,6 +60,48 @@ export default async function ServiceOrdersPage({ searchParams }: { searchParams
             websites={websites.map(w => ({ id: w.id, label: `${w.displayName} (${w.domain})`, clientId: w.clientId }))}
           />}
     </Panel>}
+
+    {configuration.subscriptionsEnabled ? <>
+      {manage && <Panel title="Record a signed monthly plan">
+        <p className="mx-muted">Do this once the customer has signed up for a monthly plan. It records what they agreed to and lets you send them a page where they enter their card. Stripe then charges that card every month. Recording a plan does not charge anyone by itself.</p>
+        {clients.length === 0
+          ? <p className="mx-empty">Add a client and their website before recording a monthly plan.</p>
+          : <PlanForm
+              clients={clients.map(c => ({ id: c.id, name: c.name }))}
+              mode={configuration.mode}
+              plans={SUBSCRIPTION_PLANS.map(plan => ({ value: plan, name: planLabel(plan), price: money(planMonthlyCents(plan)) }))}
+              termsVersion={configuration.subscriptionTermsVersion}
+              today={new Date().toISOString().slice(0, 10)}
+              websites={websites.map(w => ({ id: w.id, label: `${w.displayName} (${w.domain})`, clientId: w.clientId }))}
+            />}
+      </Panel>}
+      {plans.map(plan => <Panel title={`${clientName(plan.clientId)} · ${planLabel(plan.plan)} · ${money(plan.monthlyCents)} a month`} key={plan.id}>
+        <p className="mx-muted">Agreement: {plan.scopeReference}. Terms version {plan.termsVersion}.</p>
+        <div className="mx-attention-item">
+          <span>
+            <StatusChip tone={plan.state === "ACTIVE" ? "good" : plan.state === "PAST_DUE" || plan.state === "REVIEW" ? "bad" : plan.state === "CANCELED" ? "neutral" : "warn"}>{subscriptionStateLabel(plan.state)}</StatusChip>
+            {plan.state === "ACTIVE" && plan.currentPeriodEnd ? (plan.cancelAtPeriodEnd ? ` Stops on ${formatDate(plan.currentPeriodEnd)}. No further charges.` : ` Next charge on ${formatDate(plan.currentPeriodEnd)}.`) : ""}
+            {plan.state === "PAST_DUE" ? " Stripe retries the card automatically. Contact the customer if it keeps failing." : ""}
+            {plan.state === "REVIEW" ? " Open this subscription in Stripe to see what it needs." : ""}
+            {plan.lastPaidAt ? ` Last paid ${formatDate(plan.lastPaidAt)}.` : ""}
+          </span>
+          {manage && (plan.sessionId || plan.subscriptionId) ? <form action={serviceOrderAction}><input type="hidden" name="action" value="plan-reconcile"/><input type="hidden" name="planId" value={plan.id}/><button className="mx-btn mx-btn-ghost" type="submit">Update from Stripe</button></form> : null}
+        </div>
+        {manage && canCollect && plan.state === "PENDING" && !plan.subscriptionId ? <div className="mx-action-row">
+          <form action={serviceOrderAction}><input type="hidden" name="action" value="plan-checkout"/><input type="hidden" name="planId" value={plan.id}/>
+            <button className="mx-btn" type="submit">Open card setup page</button>
+          </form>
+          <span className="mx-help">{live ? `This opens a real Stripe page that charges ${money(plan.monthlyCents)} now and every month after. Copy its address from your browser and send it to the customer. The page works for 23 hours.` : "This opens a Stripe test page."}</span>
+        </div> : null}
+        {manage && plan.subscriptionId && plan.state !== "CANCELED" && !plan.cancelAtPeriodEnd ? <details className="mx-details">
+          <summary>Stop this plan</summary>
+          <form action={serviceOrderAction} className="mx-checklist"><input type="hidden" name="action" value="plan-cancel"/><input type="hidden" name="planId" value={plan.id}/>
+            <label className="mx-form-check"><input type="checkbox" name="confirmCancel" required/><span>Stop charging this customer. They keep the plan until the end of the month they have already paid for, and are not charged again.</span></label>
+            <button className="mx-btn mx-btn-ghost" type="submit">Stop future charges</button>
+          </form>
+        </details> : null}
+      </Panel>)}
+    </> : null}
 
     {panel.orders.length === 0 && <Panel title="Orders"><p className="mx-empty">No orders recorded yet.</p></Panel>}
     {panel.orders.map(order => {

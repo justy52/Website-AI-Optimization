@@ -82,7 +82,7 @@ Webhook secrets cannot be retrieved from the endpoint after creation, so account
 
 ## Key permissions and deployment sequence
 
-Prefer a restricted key and validate its permission profile in a separate sandbox first. The application performs current-account read, Customer creation, Checkout Session creation/retrieval, PaymentIntent/Charge reads and WebhookEndpoint read. Its inline product/price data must also be permitted by the selected key profile. Check permission failures in Stripe's request log; do not respond by granting account-wide access automatically. No payout, refund-write, subscription, API-key management or webhook-management write operation is part of the application adapter.
+Prefer a restricted key and validate its permission profile in a separate sandbox first. The application performs current-account read, Customer creation, Checkout Session creation/retrieval, PaymentIntent/Charge reads and WebhookEndpoint read. Its inline product/price data must also be permitted by the selected key profile. Check permission failures in Stripe's request log; do not respond by granting account-wide access automatically. No payout, refund-write, API-key management or webhook-management write operation is part of the application adapter. Subscription calls are made only when monthly billing is switched on; see [service-subscriptions.md](service-subscriptions.md) for the extra permissions and webhook events that requires.
 
 The application requires no public publishable key for its hosted Checkout path. Use sensitive server-only environment values scoped solely to the intended production deployment. Key creation or secret-store transfer needs its own appropriate authorization; none was performed here.
 

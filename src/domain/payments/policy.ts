@@ -64,6 +64,10 @@ export const SERVICE_PAYMENT_EVENTS = ["checkout.session.completed", "checkout.s
 export type PaymentConfiguration = {
   mode: PaymentMode; collectionEnabled: boolean; workspaceId: string; accountId: string; secretKey: string;
   webhookSecret: string; baseUrl: string;
+  /** Monthly card subscriptions; off unless SERVICE_SUBSCRIPTIONS_ENABLED is exactly "true". */
+  subscriptionsEnabled?: boolean;
+  /** Terms version a monthly plan agreement must carry in live mode. */
+  subscriptionTermsVersion?: string;
   live?: { approvalReference: string; legalSeller: string; termsVersion: string; webhookEndpointId: string };
 };
 export function paymentConfiguration(source: Record<string, string | undefined> = process.env): PaymentConfiguration {
@@ -102,7 +106,11 @@ export function paymentConfiguration(source: Record<string, string | undefined> 
       webhookEndpointId: z.string().regex(/^we_[A-Za-z0-9]+$/).parse(source.STRIPE_SERVICE_LIVE_WEBHOOK_ENDPOINT_ID),
     };
   }
-  return { mode, collectionEnabled: mode === "test" || source.SERVICE_PAYMENTS_LIVE_COLLECTION_ENABLED === "true", workspaceId, accountId: accountId!, secretKey: secretKey!, webhookSecret: webhookSecret!, baseUrl: url.origin, ...(live ? { live } : {}) };
+  // Blank means unset, so a copied .env.example line falls back to the live terms version.
+  const subscriptionTerms = source.SERVICE_SUBSCRIPTIONS_LIVE_TERMS_VERSION?.trim() || undefined;
+  if (subscriptionTerms !== undefined && !reference.safeParse(subscriptionTerms).success) throw new ServicePaymentError("SERVICE_SUBSCRIPTIONS_LIVE_TERMS_VERSION must be between 3 and 200 characters.");
+  const subscriptionTermsVersion = mode === "live" ? (subscriptionTerms ?? live!.termsVersion) : undefined;
+  return { mode, subscriptionsEnabled: source.SERVICE_SUBSCRIPTIONS_ENABLED === "true", ...(subscriptionTermsVersion ? { subscriptionTermsVersion } : {}), collectionEnabled: mode === "test" || source.SERVICE_PAYMENTS_LIVE_COLLECTION_ENABLED === "true", workspaceId, accountId: accountId!, secretKey: secretKey!, webhookSecret: webhookSecret!, baseUrl: url.origin, ...(live ? { live } : {}) };
 }
 
 /**

@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { StripeServicePayments } from "./stripe";
+import { parsePaymentEvent, StripeServicePayments } from "./stripe";
+import { SUBSCRIPTION_EVENTS } from "./subscriptions";
 import { paymentConfiguration, SERVICE_PAYMENT_EVENTS, STRIPE_SERVICE_API_VERSION } from "./policy";
 import { livePaymentEnvironment } from "./test-fixtures";
 const testConfig = () => paymentConfiguration({ SERVICE_PAYMENTS_MODE: "test", STRIPE_SERVICE_SECRET_KEY: "sk_test_fixture", STRIPE_SERVICE_ACCOUNT_ID: "acct_fixture", STRIPE_SERVICE_WEBHOOK_SECRET: "whsec_fixture", SERVICE_PAYMENTS_WORKSPACE_ID: "10000000-0000-4000-8000-000000000001", SERVICE_PAYMENTS_BASE_URL: "https://qa.example.com" });
@@ -90,5 +91,68 @@ describe("Stripe service payment adapter", () => {
     await expect(provider.createCheckout(input)).rejects.toThrow("other payment mode");
     vi.spyOn(provider.stripe.checkout.sessions, "retrieve").mockResolvedValue({ id: "cs_test_wrong", livemode: false } as never);
     await expect(provider.retrieveCheckout("cs_test_wrong")).rejects.toThrow("other payment mode");
+  });
+  it("requires exactly the ten monthly-billing messages on the live endpoint once monthly billing is on", async () => {
+    const on = () => new StripeServicePayments(paymentConfiguration(livePaymentEnvironment({ SERVICE_SUBSCRIPTIONS_ENABLED: "true" })));
+    const provider = on();
+    vi.spyOn(provider.stripe, "rawRequest").mockResolvedValue(readyAccount);
+    const webhook = vi.spyOn(provider.stripe.webhookEndpoints, "retrieve").mockResolvedValue(readyEndpoint as never);
+    await expect(provider.verifyAccount()).rejects.toThrow("Live webhook");
+    webhook.mockResolvedValue({ ...readyEndpoint, enabled_events: [...SERVICE_PAYMENT_EVENTS, ...SUBSCRIPTION_EVENTS] } as never);
+    await expect(provider.verifyAccount()).resolves.toBeUndefined();
+    webhook.mockResolvedValue({ ...readyEndpoint, enabled_events: [...SERVICE_PAYMENT_EVENTS, ...SUBSCRIPTION_EVENTS, "invoice.created"] } as never);
+    await expect(provider.verifyAccount()).rejects.toThrow("Live webhook");
+    // With monthly billing off, the extra messages are not allowed either.
+    const off = new StripeServicePayments(paymentConfiguration(livePaymentEnvironment()));
+    vi.spyOn(off.stripe, "rawRequest").mockResolvedValue(readyAccount);
+    vi.spyOn(off.stripe.webhookEndpoints, "retrieve").mockResolvedValue({ ...readyEndpoint, enabled_events: [...SERVICE_PAYMENT_EVENTS, ...SUBSCRIPTION_EVENTS] } as never);
+    await expect(off.verifyAccount()).rejects.toThrow("Live webhook");
+  });
+  const planRequest = { recordId: "record", attempt: 2, email: "fixture@example.com", customerId: null, monthlyCents: 125000, label: "Virelantic Growth monthly plan", baseUrl: "https://qa.example.com", expiresAt: new Date("2026-11-05T00:00:00Z") };
+  const subscriptionsOn = () => paymentConfiguration({ SERVICE_PAYMENTS_MODE: "test", STRIPE_SERVICE_SECRET_KEY: "sk_test_fixture", STRIPE_SERVICE_ACCOUNT_ID: "acct_fixture", STRIPE_SERVICE_WEBHOOK_SECRET: "whsec_fixture", SERVICE_PAYMENTS_WORKSPACE_ID: "10000000-0000-4000-8000-000000000001", SERVICE_PAYMENTS_BASE_URL: "https://qa.example.com", SERVICE_SUBSCRIPTIONS_ENABLED: "true" });
+  it("creates a card-only monthly subscription page with an idempotency key per attempt", async () => {
+    const provider = new StripeServicePayments(subscriptionsOn());
+    const customer = vi.spyOn(provider.stripe.customers, "create").mockResolvedValue({ id: "cus_fixture", livemode: false } as never);
+    const checkout = vi.spyOn(provider.stripe.checkout.sessions, "create").mockResolvedValue({ id: "cs_test_plan", livemode: false, mode: "subscription", status: "open", url: "https://checkout.stripe.com/c/pay/cs_test_plan", customer: "cus_fixture", subscription: null, metadata: { service_subscription_id: "record", service_payment_mode: "test" } } as never);
+    const session = await provider.createSubscriptionCheckout(planRequest);
+    expect(session).toMatchObject({ id: "cs_test_plan", mode: "subscription", customerId: "cus_fixture", subscriptionId: null });
+    expect(customer.mock.calls[0][1]).toEqual({ idempotencyKey: "service-subscription-customer:record" });
+    const [params, options] = checkout.mock.calls[0];
+    expect(options).toEqual({ idempotencyKey: "service-subscription-checkout:record:2" });
+    expect(params).toMatchObject({ mode: "subscription", customer: "cus_fixture", metadata: { service_subscription_id: "record", service_payment_mode: "test" }, subscription_data: { metadata: { service_subscription_id: "record", service_payment_mode: "test" } } });
+    expect(params!.line_items).toEqual([{ quantity: 1, price_data: { currency: "usd", unit_amount: 125000, recurring: { interval: "month", interval_count: 1 }, product_data: { name: "Virelantic Growth monthly plan" } } }]);
+    // A later attempt reuses the customer instead of creating another.
+    await provider.createSubscriptionCheckout({ ...planRequest, attempt: 3, customerId: "cus_fixture" });
+    expect(customer).toHaveBeenCalledTimes(1);
+    expect(checkout.mock.calls[1][1]).toEqual({ idempotencyKey: "service-subscription-checkout:record:3" });
+  });
+  it("refuses a monthly subscription page while monthly billing is off or for the other mode", async () => {
+    const off = new StripeServicePayments(testConfig());
+    const create = vi.spyOn(off.stripe.customers, "create");
+    await expect(off.createSubscriptionCheckout(planRequest)).rejects.toThrow("switched off"); expect(create).not.toHaveBeenCalled();
+    const provider = new StripeServicePayments(subscriptionsOn());
+    vi.spyOn(provider.stripe.checkout.sessions, "retrieve").mockResolvedValue({ id: "cs_live_wrong", livemode: true, mode: "subscription" } as never);
+    await expect(provider.retrieveSubscriptionCheckout("cs_live_wrong")).rejects.toThrow();
+  });
+  it("reads only the facts it needs from a Stripe subscription and cancels at period end", async () => {
+    const provider = new StripeServicePayments(subscriptionsOn());
+    const raw = { id: "sub_fixture", livemode: false, status: "active", customer: { id: "cus_fixture" }, metadata: { service_subscription_id: "record" }, cancel_at_period_end: false, items: { data: [{ quantity: 1, current_period_end: 1800000000, price: { currency: "usd", unit_amount: 125000, recurring: { interval: "month", interval_count: 1 } } }] } };
+    vi.spyOn(provider.stripe.subscriptions, "retrieve").mockResolvedValue(raw as never);
+    expect(await provider.retrieveSubscription("sub_fixture")).toEqual({ id: "sub_fixture", livemode: false, status: "active", customerId: "cus_fixture", metadata: { service_subscription_id: "record" }, cancelAtPeriodEnd: false, items: [{ currency: "usd", unitAmount: 125000, interval: "month", intervalCount: 1, quantity: 1, currentPeriodEnd: 1800000000 }] });
+    const update = vi.spyOn(provider.stripe.subscriptions, "update").mockResolvedValue({ ...raw, cancel_at_period_end: true } as never);
+    expect((await provider.cancelSubscriptionAtPeriodEnd("sub_fixture")).cancelAtPeriodEnd).toBe(true);
+    expect(update).toHaveBeenCalledWith("sub_fixture", { cancel_at_period_end: true });
+  });
+  it("finds the monthly plan a signed message is about", () => {
+    const stripe = new StripeServicePayments(testConfig()).stripe;
+    const event = (type: string, object: Record<string, unknown>) => {
+      const body = JSON.stringify({ id: "evt_fixture", type, livemode: false, data: { object } });
+      return parsePaymentEvent(stripe, body, stripe.webhooks.generateTestHeaderString({ payload: body, secret: "whsec_fixture" }), "whsec_fixture");
+    };
+    expect(event("checkout.session.completed", { id: "cs_test_plan", mode: "subscription", subscription: "sub_fixture", metadata: { service_subscription_id: "record" } })).toMatchObject({ sessionMode: "subscription", subscriptionId: "sub_fixture", subscriptionRecordId: "record" });
+    expect(event("customer.subscription.deleted", { id: "sub_fixture", metadata: { service_subscription_id: "record" } })).toMatchObject({ subscriptionId: "sub_fixture", subscriptionRecordId: "record" });
+    expect(event("invoice.payment_failed", { id: "in_fixture", parent: { subscription_details: { subscription: "sub_fixture", metadata: { service_subscription_id: "record" } } } })).toMatchObject({ objectId: "in_fixture", subscriptionId: "sub_fixture", subscriptionRecordId: "record" });
+    const oneTime = event("checkout.session.completed", { id: "cs_test_fixture", mode: "payment", metadata: { service_payment_id: "payment" } });
+    expect(oneTime).toMatchObject({ sessionMode: "payment", paymentId: "payment" }); expect(oneTime.subscriptionId).toBeUndefined();
   });
 });

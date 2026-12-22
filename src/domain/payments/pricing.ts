@@ -33,6 +33,10 @@ const EVENT_NAMES: Record<string, string> = {
   "checkout.session.expired": "A payment page expired unused",
   "charge.refunded": "A charge was refunded",
   "charge.dispute.created": "A customer disputed a charge",
+  "invoice.paid": "A monthly plan payment went through",
+  "invoice.payment_failed": "A monthly plan payment failed",
+  "customer.subscription.updated": "A monthly plan changed in Stripe",
+  "customer.subscription.deleted": "A monthly plan ended",
 };
 
 const sentence = (code: string) => {

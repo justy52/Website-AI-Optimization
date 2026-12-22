@@ -21,7 +21,7 @@ Update with `npx skills update -p`. Impeccable's launcher downloads its engine b
 3. No proof: no case studies, sample report, testimonials, founder/about section or before/after results.
 
 ### Conversion
-4. The request form currently shows "Audit requests are currently closed" unless `PUBLIC_INTAKE_ENABLED=true` and intake config are set in production.
+4. Done: the request form is open in production (`PUBLIC_INTAKE_ENABLED=true`, verified December 2026). New requests land in the operator Intake queue and email the owner.
 5. A single CTA path. Add a lower-commitment option (free mini check / instant score from the existing audit engine, or a booking link).
 6. No pricing, services, about or contact pages; everything is one page with anchors.
 
@@ -51,4 +51,4 @@ A sample report page with a fictional business covers part of 3.
 
 Second pass: 14 (homepage is cached and re-rendered at most every five minutes) and part of 15 (next 16.5, react 19.3, tailwind, postcss, better-auth, zod and tailwind-merge patch and minor releases).
 
-Still open: 3 (real case studies and testimonials), 4 (intake must be enabled in production), 5, 9, 10, 15 (stripe, ai SDK, Neon driver, lucide and the major upgrades: workflow 5, eslint 10, typescript 7, vitest 5), 16.
+Still open: 3 (real case studies and testimonials), 5, 9, 10, 15 (stripe, ai SDK, Neon driver, lucide and the major upgrades: workflow 5, eslint 10, typescript 7, vitest 5), 16.

@@ -43,6 +43,7 @@ describe("plain-language payment labels", () => {
 
   it("never shows a raw code for a value it does not know", () => {
     expect(paymentStateLabel("SOME_NEW_STATE")).toBe("Some new state");
-    expect(paymentEventLabel("invoice.paid")).toBe("Invoice paid");
+    expect(paymentEventLabel("invoice.created")).toBe("Invoice created");
+    expect(paymentEventLabel("invoice.paid")).toBe("A monthly plan payment went through");
   });
 });

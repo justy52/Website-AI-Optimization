@@ -1,5 +1,6 @@
 import Stripe from "stripe";
-import { SERVICE_PAYMENT_EVENTS, STRIPE_SERVICE_API_VERSION, ServicePaymentError, type PaymentConfiguration, type SessionSnapshot } from "./policy";
+import { STRIPE_SERVICE_API_VERSION, ServicePaymentError, type PaymentConfiguration, type SessionSnapshot } from "./policy";
+import { expectedWebhookEvents, type SubscriptionSnapshot } from "./subscriptions";
 
 export type CheckoutRequest = {
   paymentId: string; orderId: string; email: string; amountCents: number;
@@ -12,9 +13,36 @@ export interface ServicePaymentProvider {
   retrieveCheckout(id: string): Promise<ProviderSession>;
   paymentIdForCharge(chargeId: string): Promise<string | undefined>;
 }
-export type PaymentEvent = { id: string; type: string; livemode: boolean; account?: string; objectId: string; paymentId?: string };
+export type PaymentEvent = {
+  id: string; type: string; livemode: boolean; account?: string; objectId: string; paymentId?: string;
+  /** Checkout mode, on checkout events: "payment" for one-time, "subscription" for monthly plans. */
+  sessionMode?: string;
+  /** Stripe subscription the event concerns, when it names one. */
+  subscriptionId?: string;
+  /** The app's monthly plan record, from the metadata set when its checkout was created. */
+  subscriptionRecordId?: string;
+};
 
-export class StripeServicePayments implements ServicePaymentProvider {
+export type SubscriptionCheckoutRequest = {
+  recordId: string; attempt: number; email: string; customerId: string | null;
+  monthlyCents: number; label: string; baseUrl: string; expiresAt: Date;
+};
+/** A subscription-mode Checkout session, reduced to what the app checks. */
+export type SubscriptionSession = {
+  id: string; livemode: boolean; mode: string; status: string | null; url: string | null;
+  customerId: string | null; subscriptionId: string | null; metadata: Record<string, string> | null;
+};
+export interface ServiceSubscriptionProvider {
+  verifyAccount(purpose?: "collection" | "reconciliation"): Promise<void>;
+  createSubscriptionCheckout(input: SubscriptionCheckoutRequest): Promise<SubscriptionSession>;
+  retrieveSubscriptionCheckout(id: string): Promise<SubscriptionSession>;
+  retrieveSubscription(id: string): Promise<SubscriptionSnapshot>;
+  cancelSubscriptionAtPeriodEnd(id: string): Promise<SubscriptionSnapshot>;
+}
+
+const idOf = (value: string | { id: string } | null | undefined) => typeof value === "string" ? value : value?.id ?? null;
+
+export class StripeServicePayments implements ServicePaymentProvider, ServiceSubscriptionProvider {
   readonly stripe: Stripe;
   constructor(private readonly config: PaymentConfiguration) {
     if (!["test", "live"].includes(config.mode) || !new RegExp(`^(sk|rk)_${config.mode}_[A-Za-z0-9]+$`).test(config.secretKey) || (config.mode === "live" && !config.live)) throw new ServicePaymentError("Payment credentials do not match the explicit configuration.");
@@ -45,7 +73,8 @@ export class StripeServicePayments implements ServicePaymentProvider {
       }
       if (gaps.length > 0) throw new ServicePaymentError(`Merchant activation, payouts, card capability or account verification is incomplete: ${gaps.join("; ")}.`.slice(0, 290));
       const endpoint = await this.stripe.webhookEndpoints.retrieve(this.config.live!.webhookEndpointId);
-      if (endpoint.id !== this.config.live!.webhookEndpointId || endpoint.livemode !== true || endpoint.status !== "enabled" || endpoint.url !== `${this.config.baseUrl}/api/service-payments/stripe` || endpoint.api_version !== STRIPE_SERVICE_API_VERSION || endpoint.enabled_events.length !== SERVICE_PAYMENT_EVENTS.length || !SERVICE_PAYMENT_EVENTS.every(type => endpoint.enabled_events.includes(type))) throw new ServicePaymentError("Live webhook endpoint mode, origin, version or event selection does not match the approved configuration.");
+      const expected = expectedWebhookEvents(this.config.subscriptionsEnabled === true);
+      if (endpoint.id !== this.config.live!.webhookEndpointId || endpoint.livemode !== true || endpoint.status !== "enabled" || endpoint.url !== `${this.config.baseUrl}/api/service-payments/stripe` || endpoint.api_version !== STRIPE_SERVICE_API_VERSION || endpoint.enabled_events.length !== expected.length || !expected.every(type => endpoint.enabled_events.includes(type))) throw new ServicePaymentError("Live webhook endpoint mode, origin, version or event selection does not match the approved configuration.");
     }
   }
   private async normalize(session: Stripe.Checkout.Session): Promise<ProviderSession> {
@@ -78,6 +107,47 @@ export class StripeServicePayments implements ServicePaymentProvider {
     return this.normalize(session);
   }
   async retrieveCheckout(id: string) { return this.normalize(await this.stripe.checkout.sessions.retrieve(id)); }
+
+  // Monthly plans. The customer enters a card once on Stripe's hosted page and
+  // Stripe charges it each month until the subscription is cancelled.
+  private subscriptionSession(session: Stripe.Checkout.Session): SubscriptionSession {
+    if (session.livemode !== (this.config.mode === "live")) throw new ServicePaymentError("Provider session belongs to the other payment mode.");
+    return { id: session.id, livemode: session.livemode, mode: session.mode, status: session.status, url: session.url, customerId: idOf(session.customer), subscriptionId: idOf(session.subscription), metadata: session.metadata };
+  }
+  private subscriptionSnapshot(subscription: Stripe.Subscription): SubscriptionSnapshot {
+    if (subscription.livemode !== (this.config.mode === "live")) throw new ServicePaymentError("Provider subscription belongs to the other payment mode.");
+    return {
+      id: subscription.id, livemode: subscription.livemode, status: subscription.status, customerId: idOf(subscription.customer) ?? "",
+      metadata: subscription.metadata, cancelAtPeriodEnd: subscription.cancel_at_period_end,
+      items: subscription.items.data.map(item => ({ currency: item.price.currency, unitAmount: item.price.unit_amount, interval: item.price.recurring?.interval ?? null, intervalCount: item.price.recurring?.interval_count ?? null, quantity: item.quantity ?? null, currentPeriodEnd: item.current_period_end ?? null })),
+    };
+  }
+  async createSubscriptionCheckout(input: SubscriptionCheckoutRequest) {
+    if (!this.config.collectionEnabled) throw new ServicePaymentError("Live collection is held.");
+    if (!this.config.subscriptionsEnabled) throw new ServicePaymentError("Monthly billing is switched off.");
+    const live = this.config.mode === "live";
+    const namespace = live ? "service-live-subscription" : "service-subscription";
+    const metadata = { service_subscription_id: input.recordId, service_payment_mode: this.config.mode };
+    let customerId = input.customerId;
+    if (!customerId) {
+      const customer = await this.stripe.customers.create({ email: input.email, metadata }, { idempotencyKey: `${namespace}-customer:${input.recordId}` });
+      if (customer.livemode !== live) throw new ServicePaymentError("Provider customer belongs to the other payment mode.");
+      customerId = customer.id;
+    }
+    const session = await this.stripe.checkout.sessions.create({
+      mode: "subscription", customer: customerId,
+      allowed_payment_method_types: ["card"],
+      client_reference_id: input.recordId,
+      line_items: [{ quantity: 1, price_data: { currency: "usd", unit_amount: input.monthlyCents, recurring: { interval: "month", interval_count: 1 }, product_data: { name: input.label } } }],
+      metadata, subscription_data: { metadata },
+      expires_at: Math.floor(input.expiresAt.getTime() / 1000),
+      success_url: `${input.baseUrl}/service-payment/return`, cancel_url: `${input.baseUrl}/service-payment/return?canceled=1`,
+    }, { idempotencyKey: `${namespace}-checkout:${input.recordId}:${input.attempt}` });
+    return this.subscriptionSession(session);
+  }
+  async retrieveSubscriptionCheckout(id: string) { return this.subscriptionSession(await this.stripe.checkout.sessions.retrieve(id)); }
+  async retrieveSubscription(id: string) { return this.subscriptionSnapshot(await this.stripe.subscriptions.retrieve(id)); }
+  async cancelSubscriptionAtPeriodEnd(id: string) { return this.subscriptionSnapshot(await this.stripe.subscriptions.update(id, { cancel_at_period_end: true })); }
   async paymentIdForCharge(id: string) {
     const charge = await this.stripe.charges.retrieve(id);
     if (charge.livemode !== (this.config.mode === "live")) throw new ServicePaymentError("Charge belongs to the other payment mode.");
@@ -87,10 +157,22 @@ export class StripeServicePayments implements ServicePaymentProvider {
 
 export function parsePaymentEvent(stripe: Stripe, body: string, signature: string, secret: string): PaymentEvent {
   const event = stripe.webhooks.constructEvent(body, signature, secret, 300);
-  const object = event.data.object as unknown as { id: string; charge?: string | { id: string }; metadata?: Record<string, string> };
+  const object = event.data.object as unknown as {
+    id: string; mode?: string; charge?: string | { id: string }; metadata?: Record<string, string> | null;
+    subscription?: string | { id: string } | null;
+    parent?: { subscription_details?: { subscription?: string | { id: string }; metadata?: Record<string, string> | null } | null } | null;
+  };
+  const checkout = event.type.startsWith("checkout.session.");
+  const invoice = event.type.startsWith("invoice.");
+  const details = invoice ? object.parent?.subscription_details : undefined;
+  const subscriptionId = event.type.startsWith("customer.subscription.") ? object.id : checkout ? idOf(object.subscription) : idOf(details?.subscription);
+  const subscriptionRecordId = invoice ? details?.metadata?.service_subscription_id : object.metadata?.service_subscription_id;
   return {
     id: event.id, type: event.type, livemode: event.livemode, account: event.account,
     objectId: event.type === "charge.dispute.created" ? (typeof object.charge === "string" ? object.charge : object.charge?.id ?? "") : object.id,
     paymentId: object.metadata?.service_payment_id,
+    ...(checkout && object.mode ? { sessionMode: object.mode } : {}),
+    ...(subscriptionId ? { subscriptionId } : {}),
+    ...(subscriptionRecordId ? { subscriptionRecordId } : {}),
   };
 }
